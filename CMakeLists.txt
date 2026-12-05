@@ -121,6 +121,7 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         SimpleFPEWrapper/getter_version_strings.cpp
         SimpleFPEWrapper/fbo.cpp
         SimpleFPEWrapper/texture_binding.cpp
+        SimpleFPEWrapper/texture_names.cpp
         SimpleFPEWrapper/texture_image.cpp
         SimpleFPEWrapper/egl_dispatch.cpp
         SimpleFPEWrapper/lookup.cpp
@@ -363,7 +364,7 @@ if(NOT ANDROID)
                                        bgra_texture manual_mipgen mixed_translation_link
                                        multidraw_native multidraw_dlist mixed_pipeline
                                        vbo_surface render
-                                       transpose_matrix texture_residency clear_depth_drawbuffer
+                                       transpose_matrix texture_residency texture_names clear_depth_drawbuffer
                                        secondary_color vertex_attrib_variants point_parameters
                                        texture_1d_copy drawpixels_formats copypixels_depth
                                        feedback_payloads selection_vbo pixel_maps

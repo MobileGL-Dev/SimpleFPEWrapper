@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <unordered_map>
+#include <vector>
 #include "fpe/fpe.hpp"
 #include "fpe/drawing1x.h"
 #include "fpe/list.h"
@@ -147,6 +148,9 @@ void glBindTexture(GLenum target, GLuint texture) {
     if (target == GL_TEXTURE_1D) target = GL_TEXTURE_2D; // Nx1 emulation
     LIST_RECORD(glBindTexture, {}, target, texture)
     SFPEW_PERF_COUNT(app_bind_texture);
+    // The shadow holds backend names (texture_names.cpp); recording above
+    // kept the app's, so a list replays through this translation too.
+    texture = sfpewBackendTextureForBind(texture);
     auto& state = getLogicalTextureBindings();
     const GLenum activeTexture = getLogicalActiveTexture(state);
     const GLenum query = textureBindingQuery(target);
@@ -171,6 +175,16 @@ void glDeleteTextures(GLsizei n, const GLuint* textures) {
     if (!sfpewEnsureBackend() || g_glFuncs.glDeleteTextures == nullptr) return;
     (void)g_glstate; // entry strict resolve; the binding shadow reads the snapshot
     sfpewEntryBarrier();
+    // App names in, backend names out: everything below is keyed by the
+    // backend's, and the delete must not reach a texture standing in for a
+    // different app name.
+    std::vector<GLuint> translated;
+    if (n > 0 && textures != nullptr && sfpewTextureNamesTranslated()) {
+        translated.resize(static_cast<size_t>(n) * 2);
+        n = sfpewBackendTexturesForDelete(n, textures, translated.data());
+        textures = translated.data();
+        if (n == 0) return;
+    }
     g_glFuncs.glDeleteTextures(n, textures);
     if (n <= 0 || textures == nullptr) return;
 
@@ -206,8 +220,7 @@ GLboolean glAreTexturesResident(GLsizei n, const GLuint* textures, GLboolean* re
     sfpewEntryBarrier();
     // Validate the complete input before touching the caller's output buffer.
     for (GLsizei i = 0; i < n; ++i) {
-        if (textures[i] == 0 || g_glFuncs.glIsTexture == nullptr ||
-            g_glFuncs.glIsTexture(textures[i]) == GL_FALSE) {
+        if (textures[i] == 0 || glIsTexture(textures[i]) == GL_FALSE) {
             gs.set_error(GL_INVALID_VALUE);
             return GL_FALSE;
         }
@@ -229,8 +242,8 @@ void glPrioritizeTextures(GLsizei n, const GLuint* textures, const GLclampf* pri
     sfpewEntryBarrier();
     for (GLsizei i = 0; i < n; ++i) {
         if (textures[i] == 0) continue;
-        if (g_glFuncs.glIsTexture != nullptr && g_glFuncs.glIsTexture(textures[i]) == GL_FALSE)
-            continue;
-        gs.texture_priorities[textures[i]] = std::clamp(priorities[i], 0.0f, 1.0f);
+        if (glIsTexture(textures[i]) == GL_FALSE) continue;
+        // Keyed like every per-texture record: by the backend's name.
+        gs.texture_priorities[sfpewBackendTextureName(textures[i])] = std::clamp(priorities[i], 0.0f, 1.0f);
     }
 }

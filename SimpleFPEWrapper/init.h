@@ -418,6 +418,34 @@ SFPEW_APIENTRY GLboolean glAreTexturesResident(GLsizei n, const GLuint* textures
                                                 GLboolean* residences);
 SFPEW_APIENTRY void glPrioritizeTextures(GLsizei n, const GLuint* textures,
                                          const GLclampf* priorities);
+SFPEW_APIENTRY void glGenTextures(GLsizei n, GLuint* textures);
+SFPEW_APIENTRY GLboolean glIsTexture(GLuint texture);
+SFPEW_APIENTRY void glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget,
+                                           GLuint texture, GLint level);
+SFPEW_APIENTRY void glFramebufferTextureLayer(GLenum target, GLenum attachment, GLuint texture,
+                                              GLint level, GLint layer);
+SFPEW_APIENTRY void glFramebufferTexture(GLenum target, GLenum attachment, GLuint texture,
+                                         GLint level);
+SFPEW_APIENTRY void glGetFramebufferAttachmentParameteriv(GLenum target, GLenum attachment,
+                                                          GLenum pname, GLint* params);
+
+// Texture names over a backend that refuses names it did not generate (a
+// desktop core or forward-compatible context; texture_names.cpp). Inside the
+// wrapper every texture name is the backend's; these convert at the app
+// boundary and are the identity on every other backend.
+//
+// Whether any of this applies to the current backend.
+bool sfpewTextureNamesTranslated();
+// The backend texture an app name binds to, standing a fresh one in for a
+// name the backend would reject (never generated, or deleted).
+GLuint sfpewBackendTextureForBind(GLuint texture);
+// The backend texture an app name already refers to; never creates one.
+GLuint sfpewBackendTextureName(GLuint texture);
+// The app's name for a backend texture, for anything that reports one.
+GLuint sfpewAppTextureName(GLuint texture);
+// The backend names glDeleteTextures must delete for these app names, written
+// to `backend` (room for 2 * n), and their entries dropped. Returns the count.
+GLsizei sfpewBackendTexturesForDelete(GLsizei n, const GLuint* textures, GLuint* backend);
 SFPEW_APIENTRY void glGetTexLevelParameteriv(GLenum target, GLint level, GLenum pname, GLint* params);
 SFPEW_APIENTRY void glGenerateMipmap(GLenum target);
 SFPEW_APIENTRY void glTexParameterIiv(GLenum target, GLenum pname, const GLint* params);

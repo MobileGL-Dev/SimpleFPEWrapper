@@ -1,6 +1,6 @@
 {
  "source": "lookup.cpp",
- "count": 893,
+ "count": 902,
  "entries": {
   "eglSwapBuffersWithDamageKHR": {
    "status": "alias",
@@ -80,6 +80,10 @@
   },
   "glBindTexture": {
    "status": "resolvable",
+   "target": "glBindTexture"
+  },
+  "glBindTextureEXT": {
+   "status": "alias",
    "target": "glBindTexture"
   },
   "glBindVertexArray": {
@@ -594,6 +598,10 @@
    "status": "resolvable",
    "target": "glDeleteTextures"
   },
+  "glDeleteTexturesEXT": {
+   "status": "alias",
+   "target": "glDeleteTextures"
+  },
   "glDeleteVertexArrays": {
    "status": "resolvable",
    "target": "glDeleteVertexArrays"
@@ -838,8 +846,12 @@
    "status": "alias",
    "target": "glFramebufferTexture1D"
   },
+  "glFramebufferTexture2D": {
+   "status": "resolvable",
+   "target": "glFramebufferTexture2D"
+  },
   "glFramebufferTexture2DEXT": {
-   "status": "backend-alias",
+   "status": "alias",
    "target": "glFramebufferTexture2D"
   },
   "glFramebufferTexture3D": {
@@ -849,6 +861,18 @@
   "glFramebufferTexture3DEXT": {
    "status": "alias",
    "target": "glFramebufferTexture3D"
+  },
+  "glFramebufferTextureLayer": {
+   "status": "resolvable",
+   "target": "glFramebufferTextureLayer"
+  },
+  "glFramebufferTextureLayerARB": {
+   "status": "alias",
+   "target": "glFramebufferTextureLayer"
+  },
+  "glFramebufferTextureLayerEXT": {
+   "status": "alias",
+   "target": "glFramebufferTextureLayer"
   },
   "glFrontFace": {
    "status": "resolvable",
@@ -887,7 +911,11 @@
    "target": "glGenRenderbuffers"
   },
   "glGenTextures": {
-   "status": "backend-fallthrough",
+   "status": "resolvable",
+   "target": "glGenTextures"
+  },
+  "glGenTexturesEXT": {
+   "status": "alias",
    "target": "glGenTextures"
   },
   "glGenerateMipmap": {
@@ -1034,8 +1062,12 @@
    "status": "resolvable",
    "target": "glGetFloatv"
   },
+  "glGetFramebufferAttachmentParameteriv": {
+   "status": "resolvable",
+   "target": "glGetFramebufferAttachmentParameteriv"
+  },
   "glGetFramebufferAttachmentParameterivEXT": {
-   "status": "backend-alias",
+   "status": "alias",
    "target": "glGetFramebufferAttachmentParameteriv"
   },
   "glGetHandleARB": {
@@ -1419,7 +1451,11 @@
    "target": "glIsShader"
   },
   "glIsTexture": {
-   "status": "backend-fallthrough",
+   "status": "resolvable",
+   "target": "glIsTexture"
+  },
+  "glIsTextureEXT": {
+   "status": "alias",
    "target": "glIsTexture"
   },
   "glLightModelf": {

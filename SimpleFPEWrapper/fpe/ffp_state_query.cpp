@@ -32,6 +32,16 @@ bool isWrapperIntegerPname(GLenum pname) {
     case GL_ARRAY_BUFFER_BINDING:
     case GL_VERTEX_ARRAY_BINDING:
     case GL_ELEMENT_ARRAY_BUFFER_BINDING:
+    case GL_TEXTURE_BINDING_2D:
+    case GL_TEXTURE_BINDING_3D:
+    case GL_TEXTURE_BINDING_CUBE_MAP:
+    case 0x8C1C /* GL_TEXTURE_BINDING_1D_ARRAY */:
+    case 0x8C1D /* GL_TEXTURE_BINDING_2D_ARRAY */:
+    case 0x84F6 /* GL_TEXTURE_BINDING_RECTANGLE */:
+    case 0x8C2C /* GL_TEXTURE_BINDING_BUFFER */:
+    case 0x900A /* GL_TEXTURE_BINDING_CUBE_MAP_ARRAY */:
+    case 0x9104 /* GL_TEXTURE_BINDING_2D_MULTISAMPLE */:
+    case 0x9105 /* GL_TEXTURE_BINDING_2D_MULTISAMPLE_ARRAY */:
         return true;
     default:
         return false;
@@ -659,7 +669,8 @@ bool fixedFunctionState(GLenum pname, T* values, int* count, bool* color, bool* 
     }
 
     // 1D textures live on 2D storage, so they share its binding.
-    case GL_TEXTURE_BINDING_1D: return scalar(sfpewLogicalTextureBinding(GL_TEXTURE_2D));
+    case GL_TEXTURE_BINDING_1D:
+        return scalar(sfpewAppTextureName(sfpewLogicalTextureBinding(GL_TEXTURE_2D)));
 
     default:
         return false;
@@ -858,6 +869,22 @@ void glGetIntegerv(GLenum pname, GLint* params) {
     // `indices` as an offset into must never disagree.
     case GL_ELEMENT_ARRAY_BUFFER_BINDING:
         *params = sfpewResolveElementArrayBinding();
+        break;
+    // The backend's binding, reported under the app's name for it
+    // (texture_names.cpp; the identity unless a name was translated).
+    case GL_TEXTURE_BINDING_2D:
+    case GL_TEXTURE_BINDING_3D:
+    case GL_TEXTURE_BINDING_CUBE_MAP:
+    case 0x8C1C /* GL_TEXTURE_BINDING_1D_ARRAY */:
+    case 0x8C1D /* GL_TEXTURE_BINDING_2D_ARRAY */:
+    case 0x84F6 /* GL_TEXTURE_BINDING_RECTANGLE */:
+    case 0x8C2C /* GL_TEXTURE_BINDING_BUFFER */:
+    case 0x900A /* GL_TEXTURE_BINDING_CUBE_MAP_ARRAY */:
+    case 0x9104 /* GL_TEXTURE_BINDING_2D_MULTISAMPLE */:
+    case 0x9105 /* GL_TEXTURE_BINDING_2D_MULTISAMPLE_ARRAY */:
+        g_glFuncs.glGetIntegerv(pname, params);
+        *params = static_cast<GLint>(sfpewAppTextureName(static_cast<GLuint>(*params)));
+        forwarded = true;
         break;
     default:
         g_glFuncs.glGetIntegerv(pname, params);

@@ -204,9 +204,17 @@ SFPEW_APIENTRY __eglMustCastToProperFunctionPointerType eglGetProcAddress(const 
     GETPROC_BACKEND_ALIAS(glDeleteFramebuffersEXT, glDeleteFramebuffers)
     GETPROC_BACKEND_ALIAS(glIsFramebufferEXT, glIsFramebuffer)
     GETPROC_BACKEND_ALIAS(glCheckFramebufferStatusEXT, glCheckFramebufferStatus)
-    GETPROC_BACKEND_ALIAS(glFramebufferTexture2DEXT, glFramebufferTexture2D)
+    // Texture attachments name textures, which the wrapper may have to
+    // translate (texture_names.cpp); so does the object-name query.
+    GETPROC(glFramebufferTexture2D, name)
+    GETPROC_WRAPPER_ALIAS(glFramebufferTexture2DEXT, glFramebufferTexture2D)
+    GETPROC(glFramebufferTextureLayer, name)
+    GETPROC_WRAPPER_ALIAS(glFramebufferTextureLayerEXT, glFramebufferTextureLayer)
+    GETPROC_WRAPPER_ALIAS(glFramebufferTextureLayerARB, glFramebufferTextureLayer)
+    GETPROC_IF_BACKEND(glFramebufferTexture, glFramebufferTexture)
+    GETPROC(glGetFramebufferAttachmentParameteriv, name)
     GETPROC_BACKEND_ALIAS(glFramebufferRenderbufferEXT, glFramebufferRenderbuffer)
-    GETPROC_BACKEND_ALIAS(glGetFramebufferAttachmentParameterivEXT, glGetFramebufferAttachmentParameteriv)
+    GETPROC_WRAPPER_ALIAS(glGetFramebufferAttachmentParameterivEXT, glGetFramebufferAttachmentParameteriv)
     GETPROC_BACKEND_ALIAS(glGenRenderbuffersEXT, glGenRenderbuffers)
     GETPROC_BACKEND_ALIAS(glDeleteRenderbuffersEXT, glDeleteRenderbuffers)
     GETPROC_BACKEND_ALIAS(glIsRenderbufferEXT, glIsRenderbuffer)
@@ -459,6 +467,15 @@ SFPEW_APIENTRY __eglMustCastToProperFunctionPointerType eglGetProcAddress(const 
     GETPROC(glActiveTexture, name)
     GETPROC(glBindTexture, name)
     GETPROC(glDeleteTextures, name)
+    // Generation and the existence query are wrapped for the name tracking a
+    // backend that refuses non-generated names needs (texture_names.cpp);
+    // the GL_EXT_texture_object spellings must not bypass it.
+    GETPROC(glGenTextures, name)
+    GETPROC(glIsTexture, name)
+    GETPROC_WRAPPER_ALIAS(glBindTextureEXT, glBindTexture)
+    GETPROC_WRAPPER_ALIAS(glDeleteTexturesEXT, glDeleteTextures)
+    GETPROC_WRAPPER_ALIAS(glGenTexturesEXT, glGenTextures)
+    GETPROC_WRAPPER_ALIAS(glIsTextureEXT, glIsTexture)
     GETPROC(glTexImage2D, name)
     GETPROC(glTexImage3D, name)
     GETPROC(glTexImage1D, name)

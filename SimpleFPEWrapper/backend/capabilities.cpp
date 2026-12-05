@@ -263,6 +263,31 @@ bool sfpewDesktopGLVersion(int* major, int* minor) {
     return true;
 }
 
+// A forward-compatible desktop context drops what GL 3.0 deprecated, and for
+// line width that is everything above 1.0: glLineWidth(2) is
+// GL_INVALID_VALUE there, not a clamp. GLES, a compatibility profile and a
+// core profile without the flag all accept wide lines, up to their range.
+bool sfpewBackendRefusesWideLines() {
+    static int cached = -1;
+    if (cached < 0) {
+        const GLubyte* raw =
+            g_glFuncs.glGetString != nullptr ? g_glFuncs.glGetString(GL_VERSION) : nullptr;
+        if (raw == nullptr) return false; // no context yet: do not cache
+        int major = 0;
+        bool refuses = false;
+        if (!sfpewBackendIsES() && std::sscanf((const char*)raw, "%d", &major) == 1 && major >= 3 &&
+            g_glFuncs.glGetIntegerv != nullptr) {
+            constexpr GLenum kContextFlags = 0x821E;
+            constexpr GLint kForwardCompatibleBit = 0x00000001;
+            GLint flags = 0;
+            g_glFuncs.glGetIntegerv(kContextFlags, &flags);
+            refuses = (flags & kForwardCompatibleBit) != 0;
+        }
+        cached = refuses ? 1 : 0;
+    }
+    return cached != 0;
+}
+
 // GL_ARB_texture_border_clamp: core on every desktop GL back to 1.3 - below
 // this wrapper's 3.2 floor, so a desktop backend always has it. Confirmed on
 // this machine's own desktop backend (NVIDIA, GL 3.3 core) that a modern

@@ -407,9 +407,25 @@ bool fixedFunctionState(GLenum pname, T* values, int* count, bool* color, bool* 
                 ask = pname == GL_LINE_WIDTH_RANGE ? GL_ALIASED_LINE_WIDTH_RANGE
                                                    : GL_ALIASED_POINT_SIZE_RANGE;
             g_glFuncs.glGetFloatv(ask, range);
+            if (pname == GL_LINE_WIDTH_RANGE && sfpewBackendRefusesWideLines())
+                range[1] = std::min(range[1], 1.0f);
         }
         return vector(range, 2);
     }
+    // A forward-compatible backend draws no line wider than 1.0 (glLineWidth
+    // clamps for it), whatever range it reports; elsewhere the backend's own
+    // answer stands.
+    case GL_ALIASED_LINE_WIDTH_RANGE: {
+        if (!sfpewBackendRefusesWideLines() || g_glFuncs.glGetFloatv == nullptr) return false;
+        GLfloat range[2] = {1.0f, 1.0f};
+        g_glFuncs.glGetFloatv(GL_ALIASED_LINE_WIDTH_RANGE, range);
+        range[1] = std::min(range[1], 1.0f);
+        return vector(range, 2);
+    }
+    // The width the app set, which there the backend never saw.
+    case GL_LINE_WIDTH:
+        if (!sfpewBackendRefusesWideLines()) return false;
+        return scalar(ff.backend_state.line_width);
     // No backend reports a step size, and a step of one is the claim that
     // cannot promise more than it delivers.
     case GL_POINT_SIZE_GRANULARITY:

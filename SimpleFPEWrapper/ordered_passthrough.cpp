@@ -600,8 +600,6 @@ SHADOWED_STATE(glPolygonOffset, (GLfloat factor, GLfloat units), (factor, units)
                (shadow.polygon_offset[0] == factor && shadow.polygon_offset[1] == units)
                    ? true
                    : (shadow.polygon_offset[0] = factor, shadow.polygon_offset[1] = units, false))
-SHADOWED_STATE(glLineWidth, (GLfloat width), (width),
-               shadow.line_width == width ? true : (shadow.line_width = width, false))
 SHADOWED_STATE(glStencilFunc, (GLenum func, GLint ref, GLuint mask), (func, ref, mask),
                (shadow.stencil_func == func && shadow.stencil_ref == ref &&
                 shadow.stencil_value_mask == mask)
@@ -617,6 +615,35 @@ SHADOWED_STATE(glStencilOp, (GLenum fail, GLenum zfail, GLenum zpass), (fail, zf
                    : (shadow.stencil_fail = fail, shadow.stencil_zfail = zfail,
                       shadow.stencil_zpass = zpass, false))
 #undef SHADOWED_STATE
+
+// Shadowed like the entries above, keeping the width the app asked for: GL
+// 2.1 takes any positive width and rasterizes it clamped to the supported
+// range, and GL_LINE_WIDTH reports it unclamped. A forward-compatible backend
+// raises GL_INVALID_VALUE above 1.0 instead - Minecraft 1.12.2 draws its
+// block outline at 2 every frame - so there the backend gets the clamp
+// itself, and the range queries say 1.0 is the most it draws.
+void glLineWidth(GLfloat width) {
+    if (!sfpewEnsureBackend()) return;
+    sfpewClientStateBarrier();
+    LIST_RECORD(glLineWidth, {}, width)
+    auto& shadow = g_glstate.fpe_state.backend_state;
+    SFPEW_PERF_COUNT(app_state);
+    // Not positive is GL_INVALID_VALUE everywhere: the backend raises it and
+    // the state stays as it was.
+    if (!(width > 0.0f)) {
+        if (g_glFuncs.glLineWidth != nullptr) g_glFuncs.glLineWidth(width);
+        return;
+    }
+    const bool redundant = shadow.known && shadow.line_width == width;
+    shadow.known = true;
+    shadow.line_width = width;
+    if (redundant) {
+        SFPEW_PERF_COUNT(redundant_state);
+        return;
+    }
+    const GLfloat forwarded = width > 1.0f && sfpewBackendRefusesWideLines() ? 1.0f : width;
+    if (g_glFuncs.glLineWidth != nullptr) g_glFuncs.glLineWidth(forwarded);
+}
 
 // Viewport keeps the full barrier and no filtering: it is the one entry in
 // this group the wrapper itself re-issues (the render-to-texture and blit

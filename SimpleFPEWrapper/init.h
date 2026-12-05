@@ -163,6 +163,10 @@ int sfpewLegacyHintSlot(GLenum target);
 // The two differ in which legacy queries they still accept, so anything
 // that has to pick a spelling asks here.
 bool sfpewDesktopGLVersion(int* major, int* minor);
+// True on a forward-compatible desktop backend, where any line width above
+// 1.0 is GL_INVALID_VALUE instead of being clamped to the supported range.
+// glLineWidth clamps for it, and the range queries report 1.0 as the most.
+bool sfpewBackendRefusesWideLines();
 // GL_ARB_texture_border_clamp (GL_CLAMP_TO_BORDER, GL_TEXTURE_BORDER_COLOR):
 // true on every desktop backend (core since GL 1.3, below this wrapper's 3.2
 // floor) and on any GLES backend that is 3.2+ or advertises

@@ -603,16 +603,28 @@ struct fixed_function_state_t {
     std::vector<uint8_t> fpe_element_reuse_bytes;
     std::vector<uint8_t> fpe_element_reuse_pending;
 
-    std::vector<uint32_t> fpe_ib;
-    std::vector<uint16_t> fpe_ib16;
-    GLuint fpe_ib_first = 0;
-    size_t fpe_ib_quad_count = 0;
-    GLenum fpe_ib_type = GL_UNSIGNED_SHORT;
-    bool fpe_ib_valid = false;
-    // Which of the two quad triangulations the cached indices hold; see
-    // prepare_quad_indices. Part of the cache key: switching shade models
-    // has to regenerate them.
-    bool fpe_ib_flat = false;
+    // Generated GL_QUADS indices, one cache per triangulation (see
+    // prepare_quad_indices): [0] is the smooth-shading diagonal, [1] the
+    // flat-shading one. fpe_ibo above always names the buffer of the cache
+    // the last prepare_quad_indices chose. Minecraft switches the shade
+    // model around every terrain layer, and with a single cache each switch
+    // rebuilt the indices at the current draw's size and every larger chunk
+    // after it grew them again: ~23 full re-uploads a frame, 160 KB.
+    struct quad_index_cache_t {
+        GLuint ibo = 0;
+        std::vector<uint32_t> ib;
+        std::vector<uint16_t> ib16;
+        GLuint first = 0;
+        size_t quad_count = 0;
+        GLenum type = GL_UNSIGNED_SHORT;
+        // Which triangulation the indices hold. Normally the slot says so;
+        // it is kept for the fallback that runs both through slot 0 when a
+        // second buffer cannot be made.
+        bool flat = false;
+        bool valid = false;
+    };
+    quad_index_cache_t fpe_quad_cache[2];
+    int fpe_quad_current = 0;
     bool fpe_ibo_bound = false;
 
     struct vertex_pointer_array_t vertexpointer_array;

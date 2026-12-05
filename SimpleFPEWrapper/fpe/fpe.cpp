@@ -644,9 +644,9 @@ bool prepare_quad_indices(GLsizei n, GLuint first) {
     const uint64_t max_index = num_quads == 0
                                    ? static_cast<uint64_t>(first)
                                    : static_cast<uint64_t>(first) + num_quads * 4u - 1u;
-    const GLenum index_type = max_index <= std::numeric_limits<uint16_t>::max()
-                                  ? GL_UNSIGNED_SHORT
-                                  : GL_UNSIGNED_INT;
+    const GLenum needed_type = max_index <= std::numeric_limits<uint16_t>::max()
+                                   ? GL_UNSIGNED_SHORT
+                                   : GL_UNSIGNED_INT;
     // Which diagonal splits each quad. Flat shading takes a primitive's
     // color from its LAST vertex, and desktop GL_QUADS defines that to be
     // the quad's 4th vertex - but the usual 0-2 diagonal produces triangles
@@ -662,15 +662,46 @@ bool prepare_quad_indices(GLsizei n, GLuint first) {
     // triangulation it has always used and its rendering is untouched.
     // Found by the piglit dlist-shademodel port.
     const bool flat = g_glstate_c.fpe_state.shade_model == GL_FLAT;
-    if (state.fpe_ib_valid && state.fpe_ib_first == first && state.fpe_ib_type == index_type &&
-        state.fpe_ib_flat == flat && state.fpe_ib_quad_count >= num_quads) {
-        return false;
+
+    // Each triangulation keeps its own buffer, so a shade-model switch only
+    // changes which one is bound. Slot 0 owns the buffer init_fpe (or a lazy
+    // caller) made as fpe_ibo; slot 1's is made on first use. Without one,
+    // both share slot 0 and a switch regenerates, as before.
+    auto& caches = state.fpe_quad_cache;
+    if (caches[0].ibo == 0) caches[0].ibo = state.fpe_ibo;
+    int slot = flat ? 1 : 0;
+    if (slot == 1 && caches[1].ibo == 0 && g_glFuncs.glGenBuffers != nullptr) {
+        g_glFuncs.glGenBuffers(1, &caches[1].ibo);
+        sfpewNoteInternalBuffer(caches[1].ibo);
+    }
+    if (caches[slot].ibo == 0) slot = 0;
+    auto& cache = caches[slot];
+    state.fpe_quad_current = slot;
+    if (state.fpe_ibo != cache.ibo) {
+        state.fpe_ibo = cache.ibo;
+        state.fpe_ibo_bound = false; // fpe_vao still holds the other slot's buffer
     }
 
-    size_t first_quad_to_generate = 0;
-    if (state.fpe_ib_valid && state.fpe_ib_first == first && state.fpe_ib_type == index_type &&
-        state.fpe_ib_flat == flat) {
-        first_quad_to_generate = state.fpe_ib_quad_count;
+    // A 32-bit buffer serves a draw 16 bits would cover just as well; only
+    // the reverse needs new indices.
+    const bool same_key = cache.valid && cache.first == first && cache.flat == flat &&
+                          (cache.type == needed_type || cache.type == GL_UNSIGNED_INT);
+    if (same_key && cache.quad_count >= num_quads) return false;
+
+    // Growing: generate only the quads past the cached ones, and at least
+    // double, so a run of ever larger draws re-uploads a logarithmic number
+    // of times rather than once per draw. Never more than the index type can
+    // address from `first`.
+    const GLenum index_type = same_key ? cache.type : needed_type;
+    const size_t first_quad_to_generate = same_key ? cache.quad_count : 0u;
+    const uint64_t addressable_quads =
+        ((index_type == GL_UNSIGNED_SHORT ? (uint64_t{1} << 16) : (uint64_t{1} << 32)) -
+         static_cast<uint64_t>(first)) / 4u;
+    size_t target_quads = num_quads;
+    if (same_key) {
+        const uint64_t doubled =
+            std::min<uint64_t>(static_cast<uint64_t>(cache.quad_count) * 2u, addressable_quads);
+        target_quads = std::max<size_t>(num_quads, static_cast<size_t>(doubled));
     }
 
     // (a,b,c) offsets of the two triangles, per diagonal.
@@ -678,47 +709,49 @@ bool prepare_quad_indices(GLsizei n, GLuint first) {
     const unsigned t1[3] = {flat ? 1u : 2u, flat ? 2u : 3u, flat ? 3u : 0u};
 
     if (index_type == GL_UNSIGNED_SHORT) {
-        state.fpe_ib16.resize(num_quads * 6u);
-        for (size_t i = first_quad_to_generate; i < num_quads; ++i) {
+        cache.ib16.resize(target_quads * 6u);
+        for (size_t i = first_quad_to_generate; i < target_quads; ++i) {
             const uint16_t base_index = static_cast<uint16_t>(first + i * 4u);
             for (unsigned k = 0; k < 3u; ++k) {
-                state.fpe_ib16[i * 6u + k] = static_cast<uint16_t>(base_index + t0[k]);
-                state.fpe_ib16[i * 6u + 3u + k] = static_cast<uint16_t>(base_index + t1[k]);
+                cache.ib16[i * 6u + k] = static_cast<uint16_t>(base_index + t0[k]);
+                cache.ib16[i * 6u + 3u + k] = static_cast<uint16_t>(base_index + t1[k]);
             }
         }
     } else {
-        state.fpe_ib.resize(num_quads * 6u);
-        for (size_t i = first_quad_to_generate; i < num_quads; ++i) {
+        cache.ib.resize(target_quads * 6u);
+        for (size_t i = first_quad_to_generate; i < target_quads; ++i) {
             const uint32_t base_index = first + static_cast<uint32_t>(i * 4u);
             for (unsigned k = 0; k < 3u; ++k) {
-                state.fpe_ib[i * 6u + k] = base_index + t0[k];
-                state.fpe_ib[i * 6u + 3u + k] = base_index + t1[k];
+                cache.ib[i * 6u + k] = base_index + t0[k];
+                cache.ib[i * 6u + 3u + k] = base_index + t1[k];
             }
         }
     }
-    state.fpe_ib_first = first;
-    state.fpe_ib_quad_count = num_quads;
-    state.fpe_ib_type = index_type;
-    state.fpe_ib_flat = flat;
-    state.fpe_ib_valid = true;
+    cache.first = first;
+    cache.quad_count = target_quads;
+    cache.type = index_type;
+    cache.flat = flat;
+    cache.valid = true;
     return true;
 }
 
 const void* quad_index_data() {
     const auto& state = g_glstate_c.fpe_state;
-    return state.fpe_ib_type == GL_UNSIGNED_SHORT
-               ? static_cast<const void*>(state.fpe_ib16.data())
-               : static_cast<const void*>(state.fpe_ib.data());
+    const auto& cache = state.fpe_quad_cache[state.fpe_quad_current];
+    return cache.type == GL_UNSIGNED_SHORT ? static_cast<const void*>(cache.ib16.data())
+                                           : static_cast<const void*>(cache.ib.data());
 }
 
 size_t quad_index_size_bytes() {
     const auto& state = g_glstate_c.fpe_state;
-    return state.fpe_ib_type == GL_UNSIGNED_SHORT ? state.fpe_ib16.size() * sizeof(uint16_t)
-                                                  : state.fpe_ib.size() * sizeof(uint32_t);
+    const auto& cache = state.fpe_quad_cache[state.fpe_quad_current];
+    return cache.type == GL_UNSIGNED_SHORT ? cache.ib16.size() * sizeof(uint16_t)
+                                           : cache.ib.size() * sizeof(uint32_t);
 }
 
 GLenum quad_index_type() {
-    return g_glstate_c.fpe_state.fpe_ib_type;
+    const auto& state = g_glstate_c.fpe_state;
+    return state.fpe_quad_cache[state.fpe_quad_current].type;
 }
 
 #if DEBUG || GLOBAL_DEBUG
@@ -1387,9 +1420,8 @@ int commit_fpe_state_on_draw(GLenum* mode, GLint* first, GLsizei* count, GLint p
                 : static_cast<uint32_t>(*first);
         const bool upload_indices = prepare_quad_indices(*count, index_first);
 
-        // LOG_D("glBufferData: size = %d, data = 0x%x -> GL_ELEMENT_ARRAY_BUFFER (%d)",
-        //      g_glstate_c.fpe_state.fpe_ib.size() * sizeof(uint32_t), g_glstate_c.fpe_state.fpe_ib.data(),
-        //      g_glstate_c.fpe_state.fpe_ibo)
+        // LOG_D("glBufferData: size = %zu, data = %p -> GL_ELEMENT_ARRAY_BUFFER (%u)",
+        //      quad_index_size_bytes(), quad_index_data(), g_glstate_c.fpe_state.fpe_ibo)
 
         if (!g_glstate_c.fpe_state.fpe_ibo_bound) {
             sfpewBackendBindElementBuffer(g_glstate_c.fpe_state.fpe_ibo);

@@ -1235,8 +1235,8 @@ int commit_fpe_state_on_draw(GLenum* mode, GLint* first, GLsizei* count, GLint p
         // path's single shared binding requires); anything else leaves
         // .stride at 0 and send_vertex_attributes keeps using each
         // attribute's own .stride through its legacy per-attribute path,
-        // unaffected either way.
-        vertex_pointer_array_t send_vpa = raw_vpa;
+        // unaffected either way. Handed over as a separate stride rather
+        // than on a copy of raw_vpa: the copy is a kilobyte per draw.
         GLsizei common_stride = -1;
         for (int i = 0; i < VERTEX_POINTER_COUNT; ++i) {
             if (!((raw_vpa.enabled_pointers >> i) & 1u)) continue;
@@ -1248,8 +1248,8 @@ int commit_fpe_state_on_draw(GLenum* mode, GLint* first, GLsizei* count, GLint p
                 break;
             }
         }
-        if (common_stride > 0) send_vpa.stride = common_stride;
-        g_glstate_c.send_vertex_attributes(send_vpa, single_buffer_id);
+        g_glstate_c.send_vertex_attributes(raw_vpa, single_buffer_id, 0,
+                                           common_stride > 0 ? common_stride : raw_vpa.stride);
     } else {
         // all_client_memory is now a certainty from the classifier, not a
         // guess - every enabled attribute's binding was 0 at its gl*Pointer

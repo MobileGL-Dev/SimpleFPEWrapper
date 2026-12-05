@@ -421,6 +421,12 @@ void glstate_t::resync_texture_lod_bias() {
 }
 
 void glstate_t::resync_texture_shadow_sample() {
+    // No texture has a compare mode set - the common case, and every draw
+    // asks - so no unit samples as a shadow and no binding needs looking up.
+    if (texture_compare_mode.empty()) {
+        for (int i = 0; i < MAX_TEX; ++i) fpe_state.fpe_bools.texture_shadow_sample[i] = false;
+        return;
+    }
     for (int i = 0; i < MAX_TEX; ++i) {
         bool shadow = false;
         // Cube/3D units are out of scope for this codegen (fpe_shadergen.cpp
@@ -471,7 +477,11 @@ program_key_t glstate_t::program_hash(const vertex_pointer_array_t& va) {
     const GLenum canon_cm_mode =
         bools_now.color_material_enable ? fpe_state.color_material_mode : 0;
 
-    for (int way = 0; way < kProgramHashCacheWays; ++way) {
+    // The way that answered last goes first: a renderer drawing many
+    // objects in one state hits it again, and checking the others first
+    // costs a partial comparison each.
+    for (int probe = 0; probe < kProgramHashCacheWays; ++probe) {
+    const int way = (program_hash_cache_mru + probe) % kProgramHashCacheWays;
     const auto& cache = program_hash_cache[way];
     bool matches = cache.valid && cache.enabled_pointers == va.enabled_pointers &&
                    cache.client_active_texture == fpe_state.client_active_texture &&
@@ -487,13 +497,12 @@ program_key_t glstate_t::program_hash(const vertex_pointer_array_t& va) {
                    cache.color_material_face == canon_cm_face &&
                    cache.color_material_mode == canon_cm_mode;
 
+    // Every slot's constant size takes part, enabled or not: one block
+    // compare instead of one per slot.
+    if (matches) matches = std::memcmp(&cache.constant_sizes, &sizes, sizeof(sizes)) == 0;
     if (matches) {
         for (int i = 0; i < VERTEX_POINTER_COUNT; ++i) {
             const bool enabled = ((va.enabled_pointers >> i) & 1u) != 0;
-            if (cache.constant_sizes.data[i] != sizes.data[i]) {
-                matches = false;
-                break;
-            }
             if (!enabled && sizes.data[i] <= 0) continue;
 
             const auto& attribute = va.attributes[i];
@@ -519,12 +528,15 @@ program_key_t glstate_t::program_hash(const vertex_pointer_array_t& va) {
     if (matches) {
         matches = std::memcmp(&cache.bools, &bools, sizeof(bools)) == 0;
     }
+    // Every unit's env mode is in the key (the hash digests the whole
+    // array), so all of them compare - as one block.
+    if (matches) {
+        static_assert(sizeof(cache.texture_env_mode) == sizeof(fpe_state.texture_env_mode));
+        matches = std::memcmp(cache.texture_env_mode, fpe_state.texture_env_mode,
+                              sizeof(cache.texture_env_mode)) == 0;
+    }
     if (matches) {
         for (int i = 0; i < MAX_TEX; ++i) {
-            if (cache.texture_env_mode[i] != fpe_state.texture_env_mode[i]) {
-                matches = false;
-                break;
-            }
             // defects-plan.md 1.7: a 3D or cube unit can also run GL_COMBINE,
             // so it must not skip the staleness check below.
             if (active_texture_target(fpe_state, i) == texture_target_kind_t::none) continue;
@@ -547,6 +559,7 @@ program_key_t glstate_t::program_hash(const vertex_pointer_array_t& va) {
     }
     if (matches) {
         SFPEW_PERF_COUNT(program_key_fast);
+        program_hash_cache_mru = way;
         return cache.hash;
     }
     }
@@ -633,6 +646,7 @@ program_key_t glstate_t::program_hash(const vertex_pointer_array_t& va) {
     }
 
     auto& cache = program_hash_cache[program_hash_cache_next];
+    program_hash_cache_mru = program_hash_cache_next;
     program_hash_cache_next = (program_hash_cache_next + 1) % kProgramHashCacheWays;
     cache.valid = true;
     cache.enabled_pointers = va.enabled_pointers;
@@ -742,7 +756,8 @@ void glstate_t::send_current_attrib(GLuint index, GLfloat x, GLfloat y, GLfloat 
 }
 
 bool glstate_t::send_vertex_attributes(const vertex_pointer_array_t& va, GLuint array_buffer,
-                                       GLintptr binding_offset) {
+                                       GLintptr binding_offset, GLsizei binding_stride) {
+    const GLsizei stride = binding_stride >= 0 ? binding_stride : va.stride;
     // LOG()
 
     //    auto& va = fpe_state.vertexpointer_array;
@@ -757,7 +772,7 @@ bool glstate_t::send_vertex_attributes(const vertex_pointer_array_t& va, GLuint 
 
     bool use_separate_binding = g_glFuncs.glBindVertexBuffer != nullptr &&
                                 g_glFuncs.glVertexAttribFormat != nullptr &&
-                                g_glFuncs.glVertexAttribBinding != nullptr && va.stride > 0;
+                                g_glFuncs.glVertexAttribBinding != nullptr && stride > 0;
     if (use_separate_binding) {
         for (int i = 0; i < VERTEX_POINTER_COUNT; ++i) {
             if (((va.enabled_pointers >> i) & 1u) == 0) continue;
@@ -773,12 +788,12 @@ bool glstate_t::send_vertex_attributes(const vertex_pointer_array_t& va, GLuint 
 
     if (use_separate_binding) {
         if (!fpe_vertex_binding_valid || fpe_vertex_binding_buffer != array_buffer ||
-            fpe_vertex_binding_offset != binding_offset || fpe_vertex_binding_stride != va.stride) {
-            g_glFuncs.glBindVertexBuffer(0, array_buffer, binding_offset, va.stride);
+            fpe_vertex_binding_offset != binding_offset || fpe_vertex_binding_stride != stride) {
+            g_glFuncs.glBindVertexBuffer(0, array_buffer, binding_offset, stride);
             fpe_vertex_binding_valid = true;
             fpe_vertex_binding_buffer = array_buffer;
             fpe_vertex_binding_offset = binding_offset;
-            fpe_vertex_binding_stride = va.stride;
+            fpe_vertex_binding_stride = stride;
         }
     } else {
         // Legacy glVertexAttribPointer assigns its own binding state, including
@@ -798,8 +813,13 @@ bool glstate_t::send_vertex_attributes(const vertex_pointer_array_t& va, GLuint 
     // so every texcoord fetched the following vertex's position.
     uint64_t claimed_indices = 0;
 
+    const auto& constant_sizes = fpe_state.fpe_draw.current_data.sizes;
     for (int i = 0; i < VERTEX_POINTER_COUNT; ++i) {
         bool enabled = ((va.enabled_pointers >> i) & 1);
+        // A disabled slot with no current value to send and no attribute
+        // index of its own has nothing below to do: most of the 23, on a
+        // typical draw.
+        if (!enabled && constant_sizes.data[i] <= 0 && va.cidx(i) == ~0u) continue;
 
         auto& vp = va.attributes[i];
         if (enabled) {

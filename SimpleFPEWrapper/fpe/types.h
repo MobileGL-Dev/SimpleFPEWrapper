@@ -348,6 +348,11 @@ struct fixed_function_draw_data_t {
 // batch. Thread-local because at most one Begin/End can be open per thread.
 struct fixed_function_draw_state_t;
 extern SFPEW_TLS_HOT sfpew_vertex_buffer_t* g_immediate_collect;
+// Set when this thread's pending merge batch becomes active, cleared by the
+// flush that finds it inactive: never false while a batch is pending, so the
+// inline client-state barrier can skip the out-of-line flush (and its
+// general-dynamic thread_local lookup) on the usual empty-batch call.
+extern SFPEW_TLS_HOT bool g_immediate_batch_maybe_active;
 // Undo direct collection: move the run collected so far back into the state's
 // own vb, truncate the batch to where the run started, and stop collecting.
 // Called when something mid-run makes the run unmergeable after all.
@@ -1085,6 +1090,8 @@ struct glstate_t {
     static constexpr int kProgramHashCacheWays = 4;
     program_hash_cache_t program_hash_cache[kProgramHashCacheWays];
     int program_hash_cache_next = 0;
+    // The way that last answered program_hash(): probed first.
+    int program_hash_cache_mru = 0;
     vertex_attribute_cache_entry_t fpe_vertex_attributes[VERTEX_POINTER_COUNT];
 
     // The current value (glVertexAttrib*) the backend holds for each of the
@@ -1254,7 +1261,11 @@ struct glstate_t {
 
     void save_vao(const program_key_t& key, const GLuint vao);
 
-    bool send_vertex_attributes(const vertex_pointer_array_t& va, GLuint array_buffer, GLintptr binding_offset = 0);
+    // binding_stride, when not negative, stands in for va.stride: the
+    // single-buffer draw path knows its interleaved stride without a
+    // normalized copy of the layout to carry it.
+    bool send_vertex_attributes(const vertex_pointer_array_t& va, GLuint array_buffer, GLintptr binding_offset = 0,
+                                GLsizei binding_stride = -1);
 };
 
 // The strict resolve every exported entry point performs, inlined. Only the

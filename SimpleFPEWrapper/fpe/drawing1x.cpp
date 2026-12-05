@@ -339,6 +339,7 @@ thread_local pending_immediate_batch_t pendingGlyphBatch;
 } // namespace
 
 SFPEW_TLS_HOT sfpew_vertex_buffer_t* g_immediate_collect = nullptr;
+SFPEW_TLS_HOT bool g_immediate_batch_maybe_active = false;
 
 void sfpewStopBatchCollection(fixed_function_draw_state_t& draw) {
     auto& batch = pendingGlyphBatch;
@@ -907,6 +908,7 @@ bool queueImmediateRun(const fixed_function_draw_state_t& draw) {
         // as the original primitive and costs one stream copy over drawing
         // directly - no expansion, no inflated upload.
         batch.active = true;
+        g_immediate_batch_maybe_active = true;
         // Called from glEnd, whose entry resolve refreshed the snapshot.
         batch.context = (EGLContext)glstate_t::cached_context();
         batch.primitive = target;
@@ -1015,7 +1017,10 @@ void flushPendingImmediateDraws() {
         sfpewStopBatchCollection(g_glstate_c.fpe_state.fpe_draw);
 
     auto& batch = pendingGlyphBatch;
-    if (!batch.active) return;
+    if (!batch.active) {
+        g_immediate_batch_maybe_active = false;
+        return;
+    }
     // Deliberately strict: flush is reached from passthrough entries that
     // never resolve the context themselves, and drawing a batch on the
     // wrong context must stay impossible. Amortized over <=256 glyphs.

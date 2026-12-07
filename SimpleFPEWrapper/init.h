@@ -208,6 +208,8 @@ void sfpewRememberTextureSize(GLuint texture, GLsizei width, GLsizei height);
 // Drops texture's cached size/level metadata (texture_image.cpp's
 // texture_metadata_cache_t). Called from glDeleteTextures (texture_binding.cpp).
 void sfpewForgetTextureMetadata(GLuint texture);
+void sfpewRememberTextureBaseLevel(GLuint texture, GLint level);
+bool sfpewTextureHasOnlyAlpha(GLuint texture, GLenum target);
 // GL_ARB_depth_texture's GL_DEPTH_TEXTURE_MODE swizzle (texture_image.cpp); a
 // no-op unless `texture`'s current level-0 internalformat is a depth one.
 void sfpewApplyDepthTextureModeSwizzle(GLenum target, GLuint texture);

@@ -252,6 +252,7 @@ struct fixed_function_bool_t {      // glEnable/glDisable
     // Derived from per-texture-object state at the top of program_hash()
     // (glstate.cpp) - see resync_texture_shadow_sample().
     bool texture_shadow_sample[MAX_TEX] = {false};
+    bool texture_alpha_only[MAX_TEX] = {false};
     // Unit i samples with a nonzero LOD bias (the texture-env bias plus, on
     // GLES backends, the bound object's own). Only such a unit passes a bias
     // to texture(): on Mali a plain lookup of an unmodified varying fuses the

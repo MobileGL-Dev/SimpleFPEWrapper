@@ -669,6 +669,15 @@ bool validTextureParameterTarget(GLenum target) {
     }
 }
 
+template <typename T>
+void rememberTextureBaseLevel(GLenum target, GLenum pname, T value) {
+    if (pname != GL_TEXTURE_BASE_LEVEL || !validTextureParameterTarget(target)) return;
+    const double level = std::round(static_cast<double>(value));
+    if (!(level >= 0 && level <= std::numeric_limits<GLint>::max())) return;
+    const GLenum binding_target = target == GL_TEXTURE_1D ? GL_TEXTURE_2D : target;
+    sfpewRememberTextureBaseLevel(sfpewLogicalTextureBinding(binding_target), static_cast<GLint>(level));
+}
+
 // Slot of a parameter texture_sampling tracks (see glstate_t), or -1.
 int textureSamplingSlot(GLenum target, GLenum pname) {
     if (target != GL_TEXTURE_2D) return -1;
@@ -946,6 +955,7 @@ void glTexParameterf(GLenum target, GLenum pname, GLfloat param) {
         param = static_cast<GLfloat>(GL_CLAMP_TO_EDGE);
     forgetTextureSampling(target, pname);
     g_glFuncs.glTexParameterf(target, pname, param);
+    rememberTextureBaseLevel(target, pname, param);
 }
 
 void glTexParameterfv(GLenum target, GLenum pname, const GLfloat* params) {
@@ -990,6 +1000,7 @@ void glTexParameterfv(GLenum target, GLenum pname, const GLfloat* params) {
     } else {
         g_glFuncs.glTexParameterfv(target, pname, params);
     }
+    rememberTextureBaseLevel(target, pname, params[0]);
 }
 
 void glTexParameteri(GLenum target, GLenum pname, GLint param) {
@@ -1042,6 +1053,7 @@ void glTexParameteri(GLenum target, GLenum pname, GLint param) {
     }
     forgetTextureSampling(target, pname);
     g_glFuncs.glTexParameteri(target, pname, value);
+    rememberTextureBaseLevel(target, pname, value);
 }
 
 void glTexParameteriv(GLenum target, GLenum pname, const GLint* params) {
@@ -1087,6 +1099,7 @@ void glTexParameteriv(GLenum target, GLenum pname, const GLint* params) {
     } else {
         g_glFuncs.glTexParameteriv(target, pname, params);
     }
+    rememberTextureBaseLevel(target, pname, params[0]);
 }
 
 // GL 3.0's pure-integer setters reach the same filter and wrap state, so they
@@ -1096,6 +1109,7 @@ void glTexParameterIiv(GLenum target, GLenum pname, const GLint* params) {
     sfpewEntryBarrier();
     forgetTextureSampling(target, pname);
     g_glFuncs.glTexParameterIiv(target, pname, params);
+    if (params != nullptr) rememberTextureBaseLevel(target, pname, params[0]);
 }
 
 void glTexParameterIuiv(GLenum target, GLenum pname, const GLuint* params) {
@@ -1103,6 +1117,7 @@ void glTexParameterIuiv(GLenum target, GLenum pname, const GLuint* params) {
     sfpewEntryBarrier();
     forgetTextureSampling(target, pname);
     g_glFuncs.glTexParameterIuiv(target, pname, params);
+    if (params != nullptr) rememberTextureBaseLevel(target, pname, params[0]);
 }
 namespace {
 

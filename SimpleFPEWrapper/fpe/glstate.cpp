@@ -452,6 +452,17 @@ program_key_t glstate_t::program_hash(const vertex_pointer_array_t& va) {
     // normalization just to build the shader-program key.
     resync_texture_shadow_sample();
     resync_texture_lod_bias();
+    for (int i = 0; i < MAX_TEX; ++i) {
+        GLenum target = GL_NONE;
+        switch (active_texture_target(fpe_state, i)) {
+        case texture_target_kind_t::tex2d: target = GL_TEXTURE_2D; break;
+        case texture_target_kind_t::tex3d: target = GL_TEXTURE_3D; break;
+        case texture_target_kind_t::cube: target = GL_TEXTURE_CUBE_MAP; break;
+        case texture_target_kind_t::none: break;
+        }
+        fpe_state.fpe_bools.texture_alpha_only[i] = target != GL_NONE &&
+                sfpewTextureHasOnlyAlpha(sfpewLogicalTextureBindingForUnit(GL_TEXTURE0 + i, target), target);
+    }
     const auto& sizes = fpe_state.fpe_draw.current_data.sizes;
 
     // Canonical parameter values: a parameter the generator does not read under

@@ -61,7 +61,7 @@ void restore_depth_stencil_scissor(const fixed_function_state_t::backend_state_s
 // submit the current arrays onto those locations inside fpe_user_vao.
 bool sfpewUserProgramAttribLocations(GLuint program, GLint out_locations[VERTEX_POINTER_COUNT]);
 bool gather_client_arrays(const vertex_pointer_array_t& raw, GLint first, GLsizei count,
-                          vertex_pointer_array_t* out);
+                          vertex_pointer_array_t* out, bool defer_planar_copy = false);
 
 // Ground-truth classification of a draw's enabled vertex attributes: whether
 // their `gl*Pointer` data source is real client memory, one shared VBO, or a

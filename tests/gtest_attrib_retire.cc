@@ -20,6 +20,7 @@
 
 #include "sfpew_gtest.h"
 
+#include <array>
 #include <optional>
 
 namespace {
@@ -115,6 +116,55 @@ TEST_F(AttribRetireTest, ShrinkingTheEnabledSetRetiresStaleAttributeIndices) {
     }
 
     disable_client_state(GL_VERTEX_ARRAY_);
+    EXPECT_EQ(get_error(), GL_NO_ERROR_);
+}
+
+TEST_F(AttribRetireTest, TightArraysRenderWithANonzeroFirstVertex) {
+    auto clear_color = Get<void (*)(GLfloat, GLfloat, GLfloat, GLfloat)>("glClearColor");
+    auto clear = Get<void (*)(GLbitfield)>("glClear");
+    auto enable_client_state = Get<void (*)(GLenum)>("glEnableClientState");
+    auto vertex_pointer = Get<void (*)(GLint, GLenum, GLsizei, const void*)>("glVertexPointer");
+    auto color_pointer = Get<void (*)(GLint, GLenum, GLsizei, const void*)>("glColorPointer");
+    auto draw_arrays = Get<void (*)(GLenum, GLint, GLsizei)>("glDrawArrays");
+    auto get_error = Get<GLenum (*)()>("glGetError");
+    auto finish = Get<void (*)()>("glFinish");
+    auto read_pixels =
+        Get<void (*)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*)>("glReadPixels");
+    ASSERT_NE(read_pixels, nullptr);
+    PixelProbe probe(read_pixels);
+
+    constexpr GLint first = 1;
+    constexpr GLsizei count = 68;
+    constexpr GLenum GL_UNSIGNED_BYTE_ = 0x1401;
+    constexpr GLfloat quad[4][3] = {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}};
+    std::array<std::array<GLfloat, 3>, first + count> positions{};
+    std::array<std::array<GLubyte, 4>, first + count> colours{};
+    positions.fill({2, 2, 0});
+    colours.fill({255, 0, 255, 255});
+    for (GLsizei i = 0; i < 4; ++i) {
+        positions[first + i] = {quad[i][0], quad[i][1], 0};
+        colours[first + i] = {0, 255, 0, 255};
+    }
+
+    enable_client_state(GL_VERTEX_ARRAY_);
+    enable_client_state(GL_COLOR_ARRAY_);
+    clear_color(0, 0, 1, 1);
+    clear(GL_COLOR_BUFFER_BIT_);
+    vertex_pointer(3, GL_FLOAT_, 0, positions.data());
+    color_pointer(4, GL_UNSIGNED_BYTE_, 0, colours.data());
+    draw_arrays(GL_QUADS_, first, count);
+    finish();
+    const auto pixel = probe.At(9, 53);
+    EXPECT_TRUE(pixel.r < 50 && pixel.g > 200 && pixel.b < 50);
+    EXPECT_EQ(get_error(), GL_NO_ERROR_);
+
+    // A second draw exercises the interleaved path with the same declarations.
+    clear(GL_COLOR_BUFFER_BIT_);
+    for (GLsizei i = first; i < first + 4; ++i) colours[i] = {255, 0, 0, 255};
+    draw_arrays(GL_QUADS_, first, 4);
+    finish();
+    const auto small = probe.At(9, 53);
+    EXPECT_TRUE(small.r > 200 && small.g < 50 && small.b < 50);
     EXPECT_EQ(get_error(), GL_NO_ERROR_);
 }
 

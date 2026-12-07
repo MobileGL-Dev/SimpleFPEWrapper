@@ -115,7 +115,8 @@ inline void sfpewClientStateBarrier() {
 // must already be bound to fpe_immediate_vbo). Returns the byte offset of the
 // uploaded range inside the ring (0 on the glBufferData fallback). Shared by
 // the glBegin/glEnd path and the client-array draw commit.
-GLintptr sfpewUploadImmediateVertexData(const void* data, size_t size);
+using vertex_upload_writer_t = void (*)(void* destination, const void* data);
+GLintptr sfpewUploadImmediateVertexData(const void* data, size_t size, vertex_upload_writer_t write = nullptr);
 
 // Same ring mechanism for CPU-side index data (client-memory indices and
 // rewritten GL_QUADS). GL_ELEMENT_ARRAY_BUFFER must already be bound to

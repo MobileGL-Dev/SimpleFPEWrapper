@@ -72,9 +72,10 @@ struct ring_sync_plan_t {
 };
 
 static ring_sync_plan_t sfpewRingSyncPlan(size_t capacity, size_t previous_end, size_t size);
-static GLintptr sfpewUploadToRing(const stream_ring_t& ring, const void* data, size_t size);
+static GLintptr sfpewUploadToRing(const stream_ring_t& ring, const void* data, size_t size,
+                                   vertex_upload_writer_t write = nullptr);
 
-GLintptr sfpewUploadImmediateVertexData(const void* data, size_t size) {
+GLintptr sfpewUploadImmediateVertexData(const void* data, size_t size, vertex_upload_writer_t write) {
     auto& state = g_glstate_c.fpe_state;
     const stream_ring_t ring{GL_ARRAY_BUFFER,
                              state.fpe_immediate_vbo,
@@ -90,7 +91,7 @@ GLintptr sfpewUploadImmediateVertexData(const void* data, size_t size) {
                                  for (auto& cached : gs.fpe_vertex_attributes)
                                      cached.pointer_valid = false;
                              }};
-    return sfpewUploadToRing(ring, data, size);
+    return sfpewUploadToRing(ring, data, size, write);
 }
 
 GLintptr sfpewUploadElementData(const void* data, size_t size) {
@@ -171,7 +172,8 @@ SFPEW_APIENTRY void sfpewRingSyncPlanForTest(unsigned long long capacity,
     if (wait_mask != nullptr) *wait_mask = plan.wait_mask;
 }
 
-static GLintptr sfpewUploadToRing(const stream_ring_t& ring, const void* data, size_t size) {
+static GLintptr sfpewUploadToRing(const stream_ring_t& ring, const void* data, size_t size,
+                                   vertex_upload_writer_t write) {
     static_assert(sizeof(ring.fences) / sizeof(ring.fences[0]) == kRingSegments,
                   "one fence slot per ring segment");
     auto& state = g_glstate_c.fpe_state;
@@ -207,7 +209,7 @@ static GLintptr sfpewUploadToRing(const stream_ring_t& ring, const void* data, s
         if (g_glFuncs.glFinish != nullptr) g_glFuncs.glFinish();
         replaceImmediateBuffer();
         ring.persistent_attempted = false;
-        return sfpewUploadToRing(ring, data, size);
+        return sfpewUploadToRing(ring, data, size, write);
     }
     if (!ring.persistent_attempted) {
         ring.persistent_attempted = true;
@@ -234,6 +236,12 @@ static GLintptr sfpewUploadToRing(const stream_ring_t& ring, const void* data, s
         // The backend lacks coherent persistent storage. Keep the previous
         // orphaning behavior, which is faster than synchronous SubData on
         // mobile drivers and preserves compatibility with other backends.
+        if (write != nullptr) {
+            static thread_local std::vector<uint8_t> staged_vertices;
+            if (staged_vertices.size() < size) staged_vertices.resize(size);
+            write(staged_vertices.data(), data);
+            data = staged_vertices.data();
+        }
         g_glFuncs.glBufferData(ring.target, static_cast<GLsizeiptr>(size), data, GL_STREAM_DRAW);
         return 0;
     }
@@ -275,7 +283,9 @@ static GLintptr sfpewUploadToRing(const stream_ring_t& ring, const void* data, s
 
     if (size > 0) {
         SFPEW_PERF_TIMED(copy_ring_upload, size);
-        std::memcpy(static_cast<uint8_t*>(ring.map) + offset, data, size);
+        auto* destination = static_cast<uint8_t*>(ring.map) + offset;
+        if (write != nullptr) write(destination, data);
+        else std::memcpy(destination, data, size);
     }
     ring.offset = offset + size;
     return static_cast<GLintptr>(offset);

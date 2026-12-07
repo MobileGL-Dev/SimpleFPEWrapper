@@ -12,6 +12,7 @@
 void vertex_pointer_array_t::reset() {
     starting_pointer = NULL;
     stride = 0;
+    planar_upload_size = 0;
     enabled_pointers = 0;
     dirty = false;
     buffer_based = false;

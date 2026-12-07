@@ -256,6 +256,7 @@ struct texture_metadata_cache_t {
     // GL_TEXTURE_2D (see repairMipmapChain2D), never for another target, so
     // there is no cross-target collision to guard against.
     std::unordered_map<GLuint, texture_size_t> sizes;
+    std::unordered_map<GLuint, GLint> base_levels;
     // defects-plan-2.md 2.7: keyed on (name, target), not name alone - a 2D
     // texture and a 3D/cube texture can share a name over their lifetimes
     // (GL only forbids rebinding one already-used name to a *different*
@@ -347,6 +348,31 @@ bool takeWrapperSwizzle(GLuint texture, GLenum target) {
 }
 } // namespace
 
+void sfpewRememberTextureBaseLevel(GLuint texture, GLint level) {
+    if (texture == 0 || level < 0) return;
+    auto& levels = textureMetadata().base_levels;
+    if (level == 0) levels.erase(texture);
+    else levels[texture] = level;
+}
+
+bool sfpewTextureHasOnlyAlpha(GLuint texture, GLenum target) {
+    if (texture == 0) return false;
+    const auto& levels = textureMetadata().base_levels;
+    const auto base = levels.find(texture);
+    const auto* level = findTextureLevel(texture, target, base == levels.end() ? 0 : base->second);
+    if (!level) return false;
+    switch (level->internal_format) {
+    case GL_ALPHA:
+    case GL_ALPHA4:
+    case GL_ALPHA8:
+    case GL_ALPHA12:
+    case GL_ALPHA16:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void sfpewRememberTextureSize(GLuint texture, GLsizei width, GLsizei height) {
     if (texture != 0) textureMetadata().sizes[texture] = {width, height};
 }
@@ -358,6 +384,7 @@ void sfpewRememberTextureSize(GLuint texture, GLsizei width, GLsizei height) {
 void sfpewForgetTextureMetadata(GLuint texture) {
     auto& metadata = textureMetadata();
     metadata.sizes.erase(texture);
+    metadata.base_levels.erase(texture);
     // .levels and .wrapper_swizzled are keyed on (name, target), so one name
     // can hold an entry per target it was ever used with - erasing by the
     // bare name matched none of them and left a recycled name answering with

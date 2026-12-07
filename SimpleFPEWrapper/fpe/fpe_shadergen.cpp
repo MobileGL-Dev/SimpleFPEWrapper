@@ -2023,6 +2023,24 @@ void add_fs_body(const fixed_function_state_t& state, scratch_t& scratch, std::s
     for (int i = 0; i < MAX_TEX; ++i) {
         if (active_texture_target(state, i) == texture_target_kind_t::none) continue;
 
+        // In fixed-function texture environments, an alpha-only texture
+        // changes the fragment alpha while preserving the previous RGB.
+        if (state.fpe_bools.texture_alpha_only[i]) {
+            switch (state.texture_env_mode[i]) {
+            case GL_REPLACE:
+                fs += std::format("    color.a = texcolor{}.a;\n", i);
+                continue;
+            case GL_MODULATE:
+            case GL_BLEND:
+            case GL_ADD:
+                fs += std::format("    color.a *= texcolor{}.a;\n", i);
+                continue;
+            case GL_DECAL:
+            case GL_COMBINE:
+                break;
+            }
+        }
+
         switch (state.texture_env_mode[i]) {
         case GL_REPLACE:
             fs += std::format("    color = texcolor{};\n", i);

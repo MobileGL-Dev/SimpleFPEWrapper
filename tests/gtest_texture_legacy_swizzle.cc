@@ -41,6 +41,13 @@ constexpr GLenum GL_TEXTURE_2D_ = 0x0DE1;
 constexpr GLenum GL_TEXTURE_MIN_FILTER_ = 0x2801;
 constexpr GLenum GL_TEXTURE_MAG_FILTER_ = 0x2800;
 constexpr GLenum GL_NEAREST_ = 0x2600;
+constexpr GLenum GL_TEXTURE_BASE_LEVEL_ = 0x813C;
+constexpr GLenum GL_TEXTURE_ENV_ = 0x2300;
+constexpr GLenum GL_TEXTURE_ENV_MODE_ = 0x2200;
+constexpr GLint GL_REPLACE_ = 0x1E01;
+constexpr GLint GL_MODULATE_ = 0x2100;
+constexpr GLint GL_BLEND_ = 0x0BE2;
+constexpr GLint GL_ADD_ = 0x0104;
 constexpr GLenum GL_ALPHA_ = 0x1906;
 constexpr GLenum GL_RGB_ = 0x1907;
 constexpr GLenum GL_RGBA_ = 0x1908;
@@ -84,6 +91,7 @@ protected:
         tex_image2d_ = Get<void (*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum,
                                     const void*)>("glTexImage2D");
         tex_parameteri_ = Get<void (*)(GLenum, GLenum, GLint)>("glTexParameteri");
+        tex_envi_ = Get<void (*)(GLenum, GLenum, GLint)>("glTexEnvi");
         get_parameter_i_ = Get<void (*)(GLenum, GLenum, GLint*)>("glGetTexParameteriv");
         matrix_mode_ = Get<void (*)(GLenum)>("glMatrixMode");
         load_identity_ = Get<void (*)()>("glLoadIdentity");
@@ -109,10 +117,10 @@ protected:
         return texture;
     }
 
-    void DrawTexturedQuad() {
+    void DrawTexturedQuad(GLfloat green, GLfloat alpha) {
         clear_(GL_COLOR_BUFFER_BIT_);
         begin_(GL_QUADS_);
-        color4f_(1.0f, 1.0f, 1.0f, 1.0f);
+        color4f_(1.0f, green, 1.0f, alpha);
         tex_coord2f_(0.0f, 0.0f);
         vertex2f_(-1.0f, -1.0f);
         tex_coord2f_(1.0f, 0.0f);
@@ -124,8 +132,8 @@ protected:
         end_();
     }
 
-    PixelProbe::Rgba Sample() {
-        DrawTexturedQuad();
+    PixelProbe::Rgba Sample(GLfloat green = 1.0f, GLfloat alpha = 1.0f) {
+        DrawTexturedQuad(green, alpha);
         EXPECT_EQ(get_error_(), GL_NO_ERROR_);
         return probe_->At(kSize / 2, kSize / 2);
     }
@@ -149,6 +157,7 @@ protected:
     void (*tex_image2d_)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum,
                          const void*) = nullptr;
     void (*tex_parameteri_)(GLenum, GLenum, GLint) = nullptr;
+    void (*tex_envi_)(GLenum, GLenum, GLint) = nullptr;
     void (*get_parameter_i_)(GLenum, GLenum, GLint*) = nullptr;
     void (*matrix_mode_)(GLenum) = nullptr;
     void (*load_identity_)() = nullptr;
@@ -181,7 +190,8 @@ TEST_F(LegacySwizzleTest, RespecifyingAnAlphaTextureAsRgb8DropsTheAlphaSwizzle) 
     tex_image2d_(GL_TEXTURE_2D_, 0, static_cast<GLint>(GL_ALPHA_), 1, 1, 0, GL_ALPHA_,
                  GL_UNSIGNED_BYTE_, &alpha);
     enable_(GL_TEXTURE_2D_);
-    ASSERT_LE(Sample().g, 20) << "sanity check: a GL_ALPHA texture has no color of its own";
+    ASSERT_EQ(Swizzle(GL_TEXTURE_SWIZZLE_G_), 0 /* GL_ZERO */);
+    ASSERT_GE(Sample().g, 200) << "GL_ALPHA preserves the incoming color";
 
     static const GLubyte green[3] = {0, 255, 0};
     tex_image2d_(GL_TEXTURE_2D_, 0, static_cast<GLint>(GL_RGB8_), 1, 1, 0, GL_RGB_,
@@ -190,6 +200,36 @@ TEST_F(LegacySwizzleTest, RespecifyingAnAlphaTextureAsRgb8DropsTheAlphaSwizzle) 
     EXPECT_GE(Sample().g, 200) << "an RGB8 green texel sampled as black: the GL_ALPHA swizzle "
                                   "survived the re-specification";
     EXPECT_EQ(Swizzle(GL_TEXTURE_SWIZZLE_R_), GL_RED_);
+}
+
+TEST_F(LegacySwizzleTest, AlphaTextureEnvironmentsPreserveTheIncomingRgb) {
+    NewTexture();
+    const GLubyte alpha = 128;
+    tex_image2d_(GL_TEXTURE_2D_, 0, static_cast<GLint>(GL_ALPHA_), 1, 1, 0, GL_ALPHA_,
+                 GL_UNSIGNED_BYTE_, &alpha);
+    enable_(GL_TEXTURE_2D_);
+
+    for (const GLint mode : {GL_REPLACE_, GL_MODULATE_, GL_BLEND_, GL_ADD_}) {
+        SCOPED_TRACE(mode);
+        tex_envi_(GL_TEXTURE_ENV_, GL_TEXTURE_ENV_MODE_, mode);
+        const auto pixel = Sample(0.75f, 0.5f);
+        EXPECT_NEAR(pixel.g, 191, 3);
+        EXPECT_NEAR(pixel.a, mode == GL_REPLACE_ ? 128 : 64, 3);
+    }
+}
+
+TEST_F(LegacySwizzleTest, AlphaTextureEnvironmentUsesTheTextureBaseLevel) {
+    NewTexture();
+    const GLubyte alpha = 128;
+    tex_image2d_(GL_TEXTURE_2D_, 1, static_cast<GLint>(GL_ALPHA_), 1, 1, 0, GL_ALPHA_,
+                 GL_UNSIGNED_BYTE_, &alpha);
+    tex_parameteri_(GL_TEXTURE_2D_, GL_TEXTURE_BASE_LEVEL_, 1);
+    tex_envi_(GL_TEXTURE_ENV_, GL_TEXTURE_ENV_MODE_, GL_REPLACE_);
+    enable_(GL_TEXTURE_2D_);
+
+    const auto pixel = Sample(0.75f, 0.5f);
+    EXPECT_NEAR(pixel.g, 191, 3);
+    EXPECT_NEAR(pixel.a, 128, 3);
 }
 
 TEST_F(LegacySwizzleTest, RespecifyingADepthTextureAsRgba8DropsTheDepthModeSwizzle) {

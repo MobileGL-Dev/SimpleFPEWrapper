@@ -191,6 +191,7 @@ struct vertexattribute_t {
 struct vertex_pointer_array_t {
     const void* starting_pointer = NULL;
     GLsizei stride = 0;
+    GLsizei planar_upload_size = 0;
 
     struct vertexattribute_t attributes[VERTEX_POINTER_COUNT];
     GLuint compressed_index[VERTEX_POINTER_COUNT];

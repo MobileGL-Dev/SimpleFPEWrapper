@@ -933,13 +933,14 @@ uint8_t* gatherScratch(std::vector<uint8_t>& buffer, size_t size) {
 // stream instead; correctness first, the copy is bounded by the draw size.
 // External linkage: the user-program draw paths share it (fpe.hpp).
 bool gather_client_arrays(const vertex_pointer_array_t& raw, GLint first, GLsizei count,
-                          vertex_pointer_array_t* out) {
+                          vertex_pointer_array_t* out, bool defer_planar_copy) {
     if (count <= 0 || first < 0) return false;
     int enabled_count = 0;
     size_t element_bytes[VERTEX_POINTER_COUNT] = {};
     size_t total_stride = 0;
     GLsizei shared_stride = -1;
     bool all_explicit_stride = true;
+    bool all_tightly_packed = true;
     uintptr_t window_begin = UINTPTR_MAX;
     uintptr_t window_end = 0;
     for (int i = 0; i < VERTEX_POINTER_COUNT; ++i) {
@@ -963,6 +964,7 @@ bool gather_client_arrays(const vertex_pointer_array_t& raw, GLint first, GLsize
         if (attr.stride == 0) all_explicit_stride = false;
         const GLsizei effective_stride =
             attr.stride != 0 ? attr.stride : (GLsizei)element_bytes[i];
+        all_tightly_packed &= (size_t)effective_stride == element_bytes[i];
         if (shared_stride < 0) shared_stride = effective_stride;
         else if (effective_stride != shared_stride) shared_stride = 0;
         const auto ptr = reinterpret_cast<uintptr_t>(attr.pointer);
@@ -982,26 +984,54 @@ bool gather_client_arrays(const vertex_pointer_array_t& raw, GLint first, GLsize
     }
 
     static thread_local std::vector<uint8_t> gathered;
-    const size_t total_size = (size_t)count * total_stride;
-    if (total_size > (size_t)std::numeric_limits<GLsizei>::max()) return false;
-    uint8_t* const stream = gatherScratch(gathered, total_size);
-    SFPEW_PERF_TIMED(copy_client_gather, total_size);
+    const size_t max_upload = (size_t)std::numeric_limits<GLsizei>::max();
+    size_t total_size = (size_t)count * total_stride;
+    if (total_size > max_upload) return false;
+
+    // Large draws with continuous attributes can keep separate planes in one
+    // upload. Bulk copies avoid interleaving each vertex on the CPU. Small
+    // draws keep the shared-binding layout to save driver calls.
+    constexpr GLsizei minimum_planar_vertices = 64;
+    size_t plane_offsets[VERTEX_POINTER_COUNT] = {};
+    bool planar = all_tightly_packed && count >= minimum_planar_vertices;
+    if (planar) {
+        size_t plane_size = 0;
+        for (int i = 0; i < VERTEX_POINTER_COUNT; ++i) {
+            if (element_bytes[i] == 0) continue;
+            plane_size = (plane_size + 3) & ~size_t{3};
+            plane_offsets[i] = plane_size;
+            plane_size += (size_t)count * element_bytes[i];
+        }
+        planar = plane_size <= max_upload;
+        if (planar) total_size = plane_size;
+    }
+
+    uint8_t* const stream = planar && defer_planar_copy ? nullptr : gatherScratch(gathered, total_size);
+    SFPEW_PERF_TIMED(copy_client_gather, stream ? total_size : 0);
 
     *out = raw;
     size_t attribute_offset = 0;
     for (int i = 0; i < VERTEX_POINTER_COUNT; ++i) {
         if (!((raw.enabled_pointers >> i) & 1u)) continue;
         const auto& attr = raw.attributes[i];
-        const size_t src_stride =
-            attr.stride != 0 ? (size_t)attr.stride : element_bytes[i];
+        const size_t bytes = element_bytes[i];
+        const size_t src_stride = attr.stride != 0 ? (size_t)attr.stride : bytes;
         const auto* src = static_cast<const uint8_t*>(attr.pointer) + (size_t)first * src_stride;
-        copyStridedElements(stream + attribute_offset, total_stride, src, src_stride, count, element_bytes[i]);
-        out->attributes[i].pointer = (const void*)attribute_offset;
-        out->attributes[i].stride = (GLsizei)total_stride;
-        attribute_offset += element_bytes[i];
+        if (planar) {
+            const size_t offset = plane_offsets[i];
+            if (stream) std::memcpy(stream + offset, src, (size_t)count * bytes);
+            out->attributes[i].pointer = (const void*)offset;
+            out->attributes[i].stride = (GLsizei)bytes;
+        } else {
+            copyStridedElements(stream + attribute_offset, total_stride, src, src_stride, count, bytes);
+            out->attributes[i].pointer = (const void*)attribute_offset;
+            out->attributes[i].stride = (GLsizei)total_stride;
+            attribute_offset += bytes;
+        }
     }
     out->starting_pointer = stream;
-    out->stride = (GLsizei)total_stride;
+    out->stride = planar ? 0 : (GLsizei)total_stride;
+    out->planar_upload_size = planar ? (GLsizei)total_size : 0;
     return true;
 }
 
@@ -1139,6 +1169,7 @@ bool gather_mixed_client_arrays(const vertex_pointer_array_t& raw, GLint first, 
 // them and the other two kept reading a whole stride too far (plans/16 H3).
 int64_t sfpewClientArrayUploadSize(const vertex_pointer_array_t& va, GLsizei count) {
     if (count <= 0) return 0;
+    if (va.planar_upload_size > 0) return va.planar_upload_size;
     int64_t row_tail = 0;
     for (int i = 0; i < VERTEX_POINTER_COUNT; ++i) {
         if (!((va.enabled_pointers >> i) & 1u)) continue;
@@ -1150,6 +1181,30 @@ int64_t sfpewClientArrayUploadSize(const vertex_pointer_array_t& va, GLsizei cou
     if (row_tail <= 0 || row_tail > (int64_t)va.stride) row_tail = (int64_t)va.stride;
     return (int64_t)(count - 1) * (int64_t)va.stride + row_tail;
 }
+
+namespace {
+
+struct planar_client_upload_t {
+    const vertex_pointer_array_t& client;
+    const vertex_pointer_array_t& layout;
+    GLint first;
+    GLsizei count;
+};
+
+void copyClientPlanes(void* destination, const void* context) {
+    const auto& upload = *static_cast<const planar_client_upload_t*>(context);
+    auto* output = static_cast<uint8_t*>(destination);
+    for (int i = 0; i < VERTEX_POINTER_COUNT; ++i) {
+        if (!((upload.layout.enabled_pointers >> i) & 1u)) continue;
+        const auto& plane = upload.layout.attributes[i];
+        const size_t bytes = (size_t)plane.stride;
+        const auto* input = static_cast<const uint8_t*>(upload.client.attributes[i].pointer);
+        std::memcpy(output + reinterpret_cast<uintptr_t>(plane.pointer),
+                    input + (size_t)upload.first * bytes, (size_t)upload.count * bytes);
+    }
+}
+
+} // namespace
 
 int commit_fpe_state_on_draw(GLenum* mode, GLint* first, GLsizei* count, GLint previous_array_buffer) {
     // LOG()
@@ -1180,7 +1235,7 @@ int commit_fpe_state_on_draw(GLenum* mode, GLint* first, GLsizei* count, GLint p
     SFPEW_PERF_COUNT(draw_arrays);
     if (layout_reused) SFPEW_PERF_COUNT(draw_arrays_layout_reuse);
     if (!layout_reused) {
-        if (gather_client_arrays(raw_vpa, *first, *count, &vpa)) {
+        if (gather_client_arrays(raw_vpa, *first, *count, &vpa, true)) {
             *first = 0; // the gather already applied the base offset
             g_glstate_c.fpe_normalized_valid = false;
         } else {
@@ -1318,7 +1373,6 @@ int commit_fpe_state_on_draw(GLenum* mode, GLint* first, GLsizei* count, GLint p
                 g_glstate_c.set_error(GL_INVALID_VALUE);
                 return -1;
             }
-            const auto* draw_start = static_cast<const uint8_t*>(vpa.starting_pointer) + skip;
             auto& st = g_glstate_c.fpe_state;
             // The arm says when the ring is bound already: a run of
             // client-array draws (the GUI, entities, particles) binds it once.
@@ -1326,8 +1380,14 @@ int commit_fpe_state_on_draw(GLenum* mode, GLint* first, GLsizei* count, GLint p
                 g_glFuncs.glBindBuffer(GL_ARRAY_BUFFER, st.fpe_immediate_vbo);
                 gsc.immediate_live_buffer = st.fpe_immediate_vbo;
             }
-            const GLintptr ring_offset =
-                sfpewUploadImmediateVertexData(draw_start, (size_t)upload_size);
+            GLintptr ring_offset;
+            if (vpa.planar_upload_size > 0) {
+                const planar_client_upload_t upload{raw_vpa, vpa, raw_first, *count};
+                ring_offset = sfpewUploadImmediateVertexData(&upload, (size_t)upload_size, copyClientPlanes);
+            } else {
+                const auto* draw_start = static_cast<const uint8_t*>(vpa.starting_pointer) + skip;
+                ring_offset = sfpewUploadImmediateVertexData(draw_start, (size_t)upload_size);
+            }
             // Fresh read: the upload can replace the ring buffer object.
             gsc.immediate_live_buffer = st.fpe_immediate_vbo;
             g_glstate_c.send_vertex_attributes(vpa, st.fpe_immediate_vbo, ring_offset);
